@@ -420,9 +420,9 @@ private var cachedFrpVersion: String? = null
 private var cachedCfVersion: String? = null
 
 fun appVersionName(ctx: Context): String = try {
-    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "4.0.1"
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "4.1.4"
 } catch (e: Exception) {
-    "4.0.1"
+    "4.1.4"
 }
 
 fun frpVersion(ctx: Context): String {

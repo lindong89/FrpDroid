@@ -23,7 +23,7 @@ FrpDroid 是一个运行在 Android 上的内网穿透工具，内置 `frpc` 与
 
 ## 🖥️ 界面预览
 
-- 底部悬浮导航栏（毛玻璃效果），四个 Tab：主页 / 配置 / 日志 / 设置
+- 底部悬浮导航栏（胶囊液态玻璃风格，选中胶囊随页签弹簧滑动），四个 Tab：主页 / 配置 / 日志 / 设置
 - 主页：FRP 隧道状态卡、Cloudflare 隧道卡、流量仪表
 - 配置：服务器信息、代理列表、访问者列表、保存 / 导入 / 导出
 - 日志：实时输出窗口
@@ -33,10 +33,11 @@ FrpDroid 是一个运行在 Android 上的内网穿透工具，内置 `frpc` 与
 
 | 组件 | 说明 |
 |---|---|
-| 语言 | Kotlin 2.1 + Jetpack Compose (Material 3) |
-| 构建 | Gradle 8.13 / AGP 8.7.3，JDK 17 |
+| 版本 | 4.1.4（versionCode 16）|
+| 语言 | Kotlin 2.2.21 + Jetpack Compose (Material 3) |
+| 构建 | Gradle 8.13 / AGP 8.13.0，JDK 17 |
 | minSdk / targetSdk | 24 / 34 |
-| 隧道内核 | frpc、cloudflared（arm64-v8a 原生库） |
+| 隧道内核 | frpc v0.72.0（Android arm64）、cloudflared 2026.12.0（arm64 静态二进制） |
 | 架构 | 单 Activity + Compose UI，前台服务承载隧道进程 |
 
 ## 🚀 构建
@@ -65,9 +66,9 @@ app/src/main/java/com/frpdroid/app/
 
 ## 📄 License
 
-本项目基于 [Apache License 2.0](LICENSE) 开源。
+本项目依据 [Apache License 2.0](LICENSE) 发布。底部导航栏的胶囊造型、选中胶囊滑动、弹簧动效与按压缩放反馈参考 [wumisc/antiburn](https://github.com/wumisc/antiburn) 的导航设计，并以原生 Compose 组件独立重写实现，未复制其源代码、图标或字体素材；图标与标签仍为 FrpDroid 自有资源。第三方组件与二进制的来源、版本、校验值与许可说明见 [NOTICE](NOTICE)。
 
-内置的 `frpc` 与 `cloudflared` 均为上游官方二进制，分别来自 [fatedier/frp](https://github.com/fatedier/frp) 与 [cloudflare/cloudflared](https://github.com/cloudflare/cloudflared)，同样采用 Apache License 2.0；第三方组件的版权归属与来源声明详见 [NOTICE](NOTICE)。
+内置 `frpc` 为上游官方 [frp v0.72.0 Android arm64](https://github.com/fatedier/frp/releases/tag/v0.72.0) 二进制；`cloudflared` 为上游官方 [2026.12.0 arm64 静态构建](https://github.com/cloudflare/cloudflared/releases/tag/2026.12.0)（Apache License 2.0）。上游未单独发布 Android 版 cloudflared，该静态构建不带解释器与动态依赖，与项目此前随包分发的同类构建一致。
 
 ---
 

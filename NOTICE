@@ -9,11 +9,14 @@ Third-party components distributed with this application
 
 1. frp (fast reverse proxy) - frpc
    Files      : app/src/main/jniLibs/arm64-v8a/libfrpc.so
+                app/src/main/assets/bin/frpc (identical copy)
    License    : Apache License 2.0
    Copyright  : fatedier and the frp contributors
    Source     : https://github.com/fatedier/frp
    License    : https://github.com/fatedier/frp/blob/dev/LICENSE
-   Note       : Unmodified official upstream release binary.
+   Note       : Unmodified official v0.72.0 Android arm64 release binary.
+                Archive SHA-256: 096ef4ab7c89ce8893713eaad644fa1b6462ac97d2ae97b5a47890e0780ba3d4
+                frpc SHA-256: 91903d357130ea6da101c056d1795c7b6d5a832baa8bee4be63d396859e20d62
 
 2. cloudflared
    Files      : app/src/main/jniLibs/arm64-v8a/libcloudflared.so
@@ -21,7 +24,15 @@ Third-party components distributed with this application
    Copyright  : Cloudflare, Inc. and the cloudflared contributors
    Source     : https://github.com/cloudflare/cloudflared
    License    : https://github.com/cloudflare/cloudflared/blob/master/LICENSE
-   Note       : Unmodified official upstream release binary.
+   Note       : Unmodified official Linux arm64 release binary (2026.12.0). Upstream does not
+                publish an Android-specific asset; this is the same static, interpreter-free
+                aarch64 build family the project already bundled (previously 2026.8.3), so the
+                packaging profile is unchanged and no Bionic-specific dependency is introduced.
+                It is fully static: no PT_INTERP and no DT_NEEDED entries.
+                SHA-256: 113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373
+                (matches the vendor-published checksum for cloudflared-linux-arm64).
+                Rollback: the previous 2026.8.3 binary had SHA-256
+                ee954dbc3dbe497b8b8ba70d7f02396b86cd0bd8dac980e5c3a1778596fa2696.
 
 3. AndroidX, Jetpack Compose, Kotlin standard library and related libraries
    License    : Apache License 2.0
@@ -55,6 +66,6 @@ Third-party components distributed with this application
 
 --------------------------------------------------------------------------------
 Both bundled native binaries (frpc and cloudflared) are redistributed unmodified,
-as published by their upstream projects, and are used under the terms of the
-Apache License, Version 2.0. The complete license text is available in the
-LICENSE file of this repository and from the upstream links listed above.
+as published by their upstream projects, under Apache License 2.0. The complete
+license text is available in the LICENSE file of this repository, and each
+component's version, checksum and upstream link are listed above.
