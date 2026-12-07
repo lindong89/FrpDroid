@@ -14,7 +14,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,8 +66,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -79,9 +76,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +90,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import com.frpdroid.app.liquid.LiquidBottomTab
+import com.frpdroid.app.liquid.LiquidBottomTabs
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 // ---------- 主题状态与配色 ----------
 object ThemePrefs {
@@ -583,76 +588,50 @@ fun SectionHeader(
 
 // ---------- 底部浮动导航 ----------
 
+/** FrpDroid adapter around Kyant's LiquidBottomTabs, keeping the app's own tabs and content. */
 @Composable
 fun FloatingGlassBar(
     tab: Int,
     onTab: (Int) -> Unit,
     items: List<Triple<String, Int, Int>>,
     labelOf: (String) -> String,
+    backdrop: Backdrop,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(28.dp)
-    Box(
+    if (items.isEmpty()) return
+    var indicatorTab by rememberSaveable { mutableStateOf(tab) }
+    val selectTab: (Int) -> Unit = { index ->
+        indicatorTab = index
+        onTab(index)
+    }
+    LiquidBottomTabs(
+        selectedTabIndex = { indicatorTab },
+        onTabSelected = selectTab,
+        backdrop = backdrop,
+        tabsCount = items.size,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-            .shadow(
-                10.dp,
-                shape,
-                ambientColor = if (ThemePrefs.isDark) Color.Black.copy(alpha = 0.35f) else Color(0xFF64748B).copy(alpha = 0.3f),
-                spotColor = if (ThemePrefs.isDark) Color.Black.copy(alpha = 0.45f) else Color(0xFF475569).copy(alpha = 0.4f),
-            )
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = if (ThemePrefs.isDark)
-                        listOf(C_SURFACE_2.copy(alpha = 0.88f), C_SURFACE.copy(alpha = 0.82f))
-                    else
-                        listOf(Color.White.copy(alpha = 0.9f), Color(0xFFE9EEF5).copy(alpha = 0.85f)),
-                ),
-                shape = shape,
-            )
-            .border(1.dp, C_STROKE.copy(alpha = 0.9f), shape)
-            .padding(6.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEachIndexed { index, item ->
-                val selected = tab == index
-                // 未选中态必须用「同色 + alpha=0」，不能用 Color.Transparent（= 黑色透明）：
-                // RGBA 线性插值下 White(α.5) -> Transparent 会经过深灰，
-                // 切换页签时旧按钮背景就会闪一下（发暗）。
-                val bg by animateColorAsState(
-                    targetValue = if (selected)
-                        (if (ThemePrefs.isDark) Color.White.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.5f))
-                    else
-                        Color.White.copy(alpha = 0f),
-                    animationSpec = tween(durationMillis = 120),
-                    label = "navBg",
+        items.forEachIndexed { index, item ->
+            val selectedTab = indicatorTab == index
+            LiquidBottomTab(
+                onClick = { selectTab(index) },
+                modifier = Modifier.semantics { selected = selectedTab },
+            ) {
+                Image(
+                    painter = painterResource(if (selectedTab) item.second else item.third),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
                 )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(bg)
-                        .clickable { onTab(index) }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    Image(
-                        painter = painterResource(if (selected) item.second else item.third),
-                        contentDescription = labelOf(item.first),
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = labelOf(item.first),
-                        fontSize = 11.sp,
-                        color = if (selected) C_PRIMARY else C_TEXT,
-                    )
-                }
+                Text(
+                    text = labelOf(item.first),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (selectedTab) C_PRIMARY else C_TEXT,
+                )
             }
         }
     }
@@ -670,6 +649,7 @@ private val tabItems = listOf(
 @Composable
 fun AppMain() {
     val ctx = LocalContext.current
+    val liquidBackdrop = rememberLayerBackdrop()
     val prefs = ctx.getSharedPreferences("frp_config", Context.MODE_PRIVATE)
 
     var servers by remember { mutableStateOf(loadServers(prefs)) }
@@ -812,7 +792,8 @@ fun AppMain() {
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize(), // 内容延伸到屏幕底部，悬浮条浮在内容之上
+                        .layerBackdrop(liquidBackdrop)
+                        .fillMaxSize(), // 页面内容为 Liquid Glass 导航提供实时背景
                 ) {
                     when (tab) {
                         0 -> HomeTab(t, FrpService.isRunning.collectAsState().value, addr, port, proxies, visitors, ctx, cfEnabled)
@@ -853,6 +834,7 @@ fun AppMain() {
                     onTab = { tab = it },
                     items = tabItems,
                     labelOf = { key -> t.str(key) },
+                    backdrop = liquidBackdrop,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }

@@ -29,6 +29,30 @@ Third-party components distributed with this application
    Source     : https://developer.android.com/jetpack
                 https://kotlinlang.org
 
+4. UI design reference (no code copied)
+   Project    : wumisc/antiburn
+   Source     : https://github.com/wumisc/antiburn
+   License    : MIT (as declared in that repository's README)
+   Note       : Design reference only. No source files, icons, fonts or artwork from this
+                project are distributed here.
+
+5. AndroidLiquidGlass (Backdrop)
+   Artifact   : io.github.kyant0:backdrop:1.0.0
+   Source     : https://github.com/Kyant0/AndroidLiquidGlass/tree/1.0.0
+   License    : Apache License 2.0
+   Copyright  : Kyant
+   Files      : app/src/main/java/com/frpdroid/app/liquid/
+   Note       : The LiquidBottomTabs sample and its drag/highlight helpers are adapted into
+                the FrpDroid package. The backdrop effect engine is consumed from the published
+                library; FrpDroid supplies its existing four labels and icons.
+
+6. Capsule
+   Artifact   : io.github.kyant0:capsule:2.1.1
+   Source     : https://github.com/Kyant0/Capsule
+   License    : Apache License 2.0
+   Copyright  : Kyant
+   Note       : Provides the continuous capsule shape used by the LiquidBottomTabs component.
+
 --------------------------------------------------------------------------------
 Both bundled native binaries (frpc and cloudflared) are redistributed unmodified,
 as published by their upstream projects, and are used under the terms of the
