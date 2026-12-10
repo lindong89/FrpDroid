@@ -51,6 +51,7 @@ class T(val zh: Map<String, String>, val en: Map<String, String>) {
             "cf_connecting" to "连接中...", "cf_connected" to "已连接", "cf_disconnected" to "未连接", "cf_settings" to "Cloudflare 隧道", "cf_enable" to "启用",
             "auto_start_frp" to "开机自启 FRP", "auto_start_cf" to "开机自启 Cloudflare",
             "cf_token_desc" to "请在配置页填写 Cloudflare 隧道 Token",
+            "cf_conn" to "连接", "cf_route" to "路由", "cf_no_info" to "等待隧道上报",
             "name" to "名称", "session" to "会话", "today" to "今日",
         )
 
@@ -102,6 +103,7 @@ class T(val zh: Map<String, String>, val en: Map<String, String>) {
             "cf_settings" to "Cloudflare Tunnel", "cf_enable" to "Enable", "auto_start_frp" to "Auto-start FRP",
             "auto_start_cf" to "Auto-start Cloudflare",
             "cf_token_desc" to "Enter your Cloudflare tunnel token in Settings",
+            "cf_conn" to "Connections", "cf_route" to "Routes", "cf_no_info" to "Waiting for tunnel",
             "name" to "Name", "session" to "Session", "today" to "Today",
         )
     }

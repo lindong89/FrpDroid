@@ -34,6 +34,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
+import org.json.JSONObject
 
 class FrpService : Service() {
 
@@ -199,6 +200,7 @@ class FrpService : Service() {
                     val binary = File(nativeLibDir, "libcloudflared.so")
                     binary.setExecutable(true)
                     _cfRunning.value = true
+                    resetCfInfo()
                     Companion.log("Starting cloudflared...")
                     if (notifEnabled) {
                         updateNotification(notifRunning)
@@ -212,7 +214,10 @@ class FrpService : Service() {
                     startTrafficSampling()
                     val reader = BufferedReader(InputStreamReader(cfProc!!.inputStream, Charsets.UTF_8))
                     reader.useLines { lines ->
-                        for (line in lines) Companion.log(line)
+                        for (line in lines) {
+                            Companion.log(line)
+                            Companion.onCloudflaredLine(line)
+                        }
                     }
                     val exitCode = cfProc!!.waitFor()
                     Companion.log("cloudflared exited: $exitCode")
@@ -248,6 +253,7 @@ class FrpService : Service() {
             cfProc = null
             _cfRunning.value = false
             cfKill.set(false)
+            resetCfInfo()
             Companion.log("cloudflared stopped")
         }
     }
@@ -440,6 +446,96 @@ class FrpService : Service() {
         val cfRunning: StateFlow<Boolean> = _cfRunning.asStateFlow()
         private val _traffic = MutableStateFlow(TrafficInfo())
         val traffic: StateFlow<TrafficInfo> = _traffic.asStateFlow()
+
+        /** cloudflared 上报的隧道信息：连接器与云端下发到本地的路由 */
+        data class CfInfo(
+            val locations: List<String> = emptyList(),
+            val hostnames: List<String> = emptyList(),
+        ) {
+            val connections: Int get() = locations.size
+            val routes: Int get() = hostnames.size
+        }
+
+        private val _cfInfo = MutableStateFlow(CfInfo())
+        val cfInfo: StateFlow<CfInfo> = _cfInfo.asStateFlow()
+
+        /** connIndex → 机房代码，用于「已注册/已注销」成对维护 */
+        private val cfConnections = mutableMapOf<Int, String>()
+        private val connIndexRe = Regex("connIndex=(\\d+)")
+        private val locationRe = Regex("location=([A-Za-z0-9]+)")
+
+        private fun publishConnections() {
+            val locs = synchronized(cfConnections) { cfConnections.values.toList() }
+            _cfInfo.value = _cfInfo.value.copy(locations = locs)
+        }
+
+        fun resetCfInfo() {
+            synchronized(cfConnections) { cfConnections.clear() }
+            _cfInfo.value = CfInfo()
+        }
+
+        /**
+         * 解析 cloudflared 的输出行。token 模式下 ingress 由云端下发、不落盘，
+         * 只能从这两类日志里还原：连接器注册行、以及「配置已更新」行里的 ingress JSON。
+         */
+        fun onCloudflaredLine(line: String) {
+            when {
+                line.contains("Registered tunnel connection") -> {
+                    val idx = connIndexRe.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    val loc = locationRe.find(line)?.groupValues?.getOrNull(1).orEmpty()
+                    if (idx != null) {
+                        synchronized(cfConnections) { cfConnections[idx] = loc }
+                        publishConnections()
+                    }
+                }
+                line.contains("Unregistered tunnel connection") -> {
+                    val idx = connIndexRe.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (idx != null) {
+                        synchronized(cfConnections) { cfConnections.remove(idx) }
+                        publishConnections()
+                    }
+                }
+                line.contains("Updated to new configuration") -> {
+                    val json = extractConfigJson(line) ?: return
+                    try {
+                        val ingress = JSONObject(json).optJSONArray("ingress")
+                        val hosts = mutableListOf<String>()
+                        if (ingress != null) {
+                            for (i in 0 until ingress.length()) {
+                                val host = ingress.optJSONObject(i)?.optString("hostname").orEmpty()
+                                if (host.isNotBlank()) hosts.add(host)
+                            }
+                        }
+                        _cfInfo.value = _cfInfo.value.copy(hostnames = hosts)
+                    } catch (_: Exception) {
+                        // 配置行格式变了就当没看见，保留上一次的结果
+                    }
+                }
+            }
+        }
+
+        /** 从 logfmt 行里取 config="..."（转义引号）并还原成原始 JSON */
+        private fun extractConfigJson(line: String): String? {
+            val marker = "config="
+            val start = line.indexOf(marker)
+            if (start < 0) return null
+            val rest = line.substring(start + marker.length)
+            if (!rest.startsWith("\"")) return rest.takeWhile { it != ' ' }.takeIf { it.startsWith("{") }
+            val sb = StringBuilder()
+            var i = 1
+            while (i < rest.length) {
+                val c = rest[i]
+                if (c == '\\' && i + 1 < rest.length) {
+                    sb.append(rest[i + 1])
+                    i += 2
+                    continue
+                }
+                if (c == '"') break
+                sb.append(c)
+                i++
+            }
+            return sb.toString().takeIf { it.startsWith("{") }
+        }
 
         @Volatile
         private var resetRequested = false

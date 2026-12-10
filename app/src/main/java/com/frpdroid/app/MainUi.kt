@@ -14,11 +14,19 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,10 +39,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CallSplit
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
@@ -63,6 +75,10 @@ import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.delay
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,9 +89,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -588,6 +610,11 @@ fun SectionHeader(
 
 // ---------- 底部浮动导航 ----------
 
+/**
+ * 保活但不显示：子节点照常参与组合（状态、LaunchedEffect 都在），
+ * 但既不测量也不布局，因此不会被绘制，也不会进入导航栏的 backdrop 取样。
+ */
+private fun Modifier.hiddenPage(): Modifier = this.layout { _, _ -> layout(0, 0) { } }
 /** FrpDroid adapter around Kyant's LiquidBottomTabs, keeping the app's own tabs and content. */
 @Composable
 fun FloatingGlassBar(
@@ -682,6 +709,21 @@ fun AppMain() {
     var pendingImport by remember { mutableStateOf<ParsedConfig?>(null) }
 
     val t = T(if (lang == "zh") T.zhMap else emptyMap(), T.enMap)
+
+    // 已组合过的页面。切走的页面留在组合里但不参与布局绘制，
+    // 切回时零组合开销，滚动位置与输入框内容也不会丢。
+    val composedTabs = remember { mutableStateListOf(0) }
+    LaunchedEffect(tab) { if (tab !in composedTabs) composedTabs.add(tab) }
+    // 启动后空闲时把其余页面预热掉，让第一次点击也是即时的
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(800)
+        for (page in 1..3) {
+            if (page !in composedTabs) composedTabs.add(page)
+            withFrameNanos { }
+            delay(150)
+        }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -795,37 +837,45 @@ fun AppMain() {
                         .layerBackdrop(liquidBackdrop)
                         .fillMaxSize(), // 页面内容为 Liquid Glass 导航提供实时背景
                 ) {
-                    when (tab) {
-                        0 -> HomeTab(t, FrpService.isRunning.collectAsState().value, addr, port, proxies, visitors, ctx, cfEnabled)
-                        1 -> ConfigTab(
-                            t, addr, port, tok, user, meta, proxies, visitors, cur?.name ?: "",
-                            onUpd = { a, p, tk, u, m, px ->
-                                addr = a; port = p; tok = tk; user = u; meta = m; proxies = px
-                                saveAll()
-                            },
-                            onVisUpd = { vs -> visitors = vs; saveAll() },
-                            onAddP = { editProxy = ProxyConfig(); isVisitor = false; proxyIsNew = true; showProxyDialog = true },
-                            onAddV = { editProxy = ProxyConfig(); isVisitor = true; proxyIsNew = true; showProxyDialog = true },
-                            onEditP = { p -> editProxy = p; isVisitor = false; proxyIsNew = false; showProxyDialog = true },
-                            onEditV = { v -> editProxy = v; isVisitor = true; proxyIsNew = false; showProxyDialog = true },
-                            onServer = { showServer = true },
-                        )
-                        2 -> LogTab(t, FrpService.logLines.collectAsState().value, rememberLazyListState())
-                        3 -> SettingsTab(
-                            t, autoStart, { autoStart = it; saveAll() },
-                            autoStartCf, { autoStartCf = it; saveAll() },
-                            notifEnabled, { notifEnabled = it; saveAll() },
-                            lang, { lang = it; saveAll() },
-                            onAbout = { showAbout = true },
-                            cfEnabled = cfEnabled,
-                            darkTheme = darkTheme,
-                            onDarkTheme = {
-                                darkTheme = it
-                                ThemePrefs.isDark = it
-                                prefs.edit().putBoolean("dark_theme", it).apply()
-                            },
-                            onCheckUpdate = { showUpdate = true },
-                        )
+                    // 页面组合一次后保活：切页只切换"是否参与布局/绘制"，
+                    // 不再每次重新组合（配置页首次组合约 350ms，是切页卡顿的主因）。
+                    composedTabs.forEach { page ->
+                        key(page) {
+                            Box(if (page == tab) Modifier.fillMaxSize() else Modifier.hiddenPage()) {
+                                when (page) {
+                                    0 -> HomeTab(t, FrpService.isRunning.collectAsState().value, addr, port, proxies, visitors, ctx, cfEnabled)
+                                    1 -> ConfigTab(
+                                        t, addr, port, tok, user, meta, proxies, visitors, cur?.name ?: "",
+                                        onUpd = { a, p, tk, u, m, px ->
+                                            addr = a; port = p; tok = tk; user = u; meta = m; proxies = px
+                                            saveAll()
+                                        },
+                                        onVisUpd = { vs -> visitors = vs; saveAll() },
+                                        onAddP = { editProxy = ProxyConfig(); isVisitor = false; proxyIsNew = true; showProxyDialog = true },
+                                        onAddV = { editProxy = ProxyConfig(); isVisitor = true; proxyIsNew = true; showProxyDialog = true },
+                                        onEditP = { p -> editProxy = p; isVisitor = false; proxyIsNew = false; showProxyDialog = true },
+                                        onEditV = { v -> editProxy = v; isVisitor = true; proxyIsNew = false; showProxyDialog = true },
+                                        onServer = { showServer = true },
+                                    )
+                                    2 -> LogTab(t, FrpService.logLines.collectAsState().value, rememberLazyListState())
+                                    else -> SettingsTab(
+                                        t, autoStart, { autoStart = it; saveAll() },
+                                        autoStartCf, { autoStartCf = it; saveAll() },
+                                        notifEnabled, { notifEnabled = it; saveAll() },
+                                        lang, { lang = it; saveAll() },
+                                        onAbout = { showAbout = true },
+                                        cfEnabled = cfEnabled,
+                                        darkTheme = darkTheme,
+                                        onDarkTheme = {
+                                            darkTheme = it
+                                            ThemePrefs.isDark = it
+                                            prefs.edit().putBoolean("dark_theme", it).apply()
+                                        },
+                                        onCheckUpdate = { showUpdate = true },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 // 悬浮导航叠加在内容之上（内容可滚到其下方）
@@ -1012,67 +1062,90 @@ fun HomeTab(
             }
         }
 
-        // Hero：FRP 隧道状态卡（与 Cloudflare 卡同构）
-        GroupCard(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
+        // FRP 状态卡：左侧信息 + 右侧云朵底 + 圆形/云朵启停按钮
+        val statusColor = if (running) C_GREEN else C_TEXT
+        val statusTextColor = if (running && !ThemePrefs.isDark) Color(0xFF087443) else statusColor
+        val cardShape = RoundedCornerShape(28.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(if (ThemePrefs.isDark) C_SURFACE.copy(alpha = 0.94f) else C_SURFACE),
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .background(
-                                if (running) GRAD_RUN else GRAD_BRAND,
-                                RoundedCornerShape(13.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_tunnel),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
+            StatusCloudBackdrop(running, Modifier.matchParentSize())
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, top = 24.dp, bottom = 26.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(statusColor, CircleShape),
                         )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(t.str("frp_tunnel"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = C_TEXT_MAIN)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            t.str("frp_tunnel"),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = C_TEXT_MAIN,
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             if (running) t.str("running") else t.str("stopped"),
-                            fontSize = 12.sp,
-                            color = if (running) C_GREEN else C_ORANGE,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (running) C_GREEN.copy(alpha = 0.14f) else C_SURFACE_2)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = statusTextColor,
+                            maxLines = 1,
                         )
                     }
-                    // 状态指示灯
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .background(if (running) C_GREEN else C_ORANGE, CircleShape),
-                    )
-                }
-                if (addr.isNotBlank()) {
+
                     Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = if (addr.isBlank()) t.str("address") else "$addr:$port",
+                        fontSize = 20.sp,
+                        lineHeight = 25.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = C_TEXT_MAIN,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    Spacer(Modifier.height(16.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_server),
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("$addr:$port", fontSize = 14.sp, color = C_TEXT_MAIN, fontWeight = FontWeight.Medium)
+                        Column {
+                            Text(t.str("proxies"), fontSize = 11.sp, color = C_TEXT)
+                            Text(
+                                proxies.size.toString(),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = C_TEXT_MAIN,
+                            )
+                        }
+                        Spacer(Modifier.width(26.dp))
+                        Column {
+                            Text(t.str("visitors"), fontSize = 11.sp, color = C_TEXT)
+                            Text(
+                                visitors.size.toString(),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = C_TEXT_MAIN,
+                            )
+                        }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "${t.str("proxies")}: ${proxies.size}  ·  ${t.str("visitors")}: ${visitors.size}",
-                    fontSize = 12.sp,
-                    color = C_TEXT,
-                )
 
-                Spacer(Modifier.height(16.dp))
-
-                // 启停按钮
-                Button(
+                SoftStartButton(
+                    running = running,
+                    startLabel = t.str("start"),
+                    stopLabel = t.str("stop"),
                     onClick = {
                         if (running) {
                             ctx.startService(Intent(ctx, FrpService::class.java).setAction(FrpService.ACTION_STOP))
@@ -1095,24 +1168,7 @@ fun HomeTab(
                             }
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (running) Color(0xFF3A2A12) else C_PRIMARY,
-                        contentColor = if (running) C_ORANGE else Color.White,
-                    ),
-                    border = if (running) androidx.compose.foundation.BorderStroke(1.dp, C_ORANGE) else null,
-                ) {
-                    Image(
-                        painter = painterResource(if (running) R.drawable.ic_stop else R.drawable.ic_start),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (running) t.str("stop") else t.str("start"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                }
+                )
             }
         }
 
@@ -1174,6 +1230,206 @@ fun HomeTab(
     }
 }
 
+// ---------- 首页状态卡：云朵背景 + 云朵启停按钮 ----------
+
+/**
+ * 卡片右侧大号云朵的轮廓，坐标归一化到卡片宽高（<0 / >1 表示溢出卡片，由卡片圆角裁切）。
+ * 每个点都是在参考截图上取最大连通域后逐行量出的真实边界：v 为相对卡片高度，u 为相对卡片宽度。
+ * 左缘在 v≈0.275 凸到 0.460、v≈0.525 凹到 0.590、v≈0.625 收腰到 0.515，
+ * 随后向右下缓收，v≈0.925 处形成尾巴的颈部，底部留白。
+ */
+private val statusCloudOutline = listOf(
+    // 左缘（自上而下）
+    0.505f to -0.060f,
+    0.505f to 0.050f,
+    0.507f to 0.100f,
+    0.497f to 0.150f,
+    0.475f to 0.200f,
+    0.463f to 0.250f,
+    0.460f to 0.275f,
+    0.465f to 0.325f,
+    0.480f to 0.375f,
+    0.497f to 0.425f,
+    0.520f to 0.475f,
+    0.590f to 0.525f,
+    0.588f to 0.575f,
+    0.576f to 0.600f,
+    0.515f to 0.625f,
+    0.531f to 0.675f,
+    0.588f to 0.725f,
+    0.609f to 0.775f,
+    0.617f to 0.825f,
+    0.641f to 0.875f,
+    0.661f to 0.900f,
+    0.771f to 0.925f,
+    0.787f to 0.950f,
+    0.807f to 0.975f,
+    0.828f to 1.005f,
+    // 底部尾巴与右缘（自下而上）
+    0.878f to 0.975f,
+    0.895f to 0.950f,
+    0.988f to 0.918f,
+    1.045f to 0.880f,
+    1.060f to 0.600f,
+    1.060f to 0.200f,
+    1.020f to 0.020f,
+    0.960f to -0.060f,
+)
+
+/**
+ * Chaikin 切角细分：对闭合多边形反复做 1/4、3/4 切角，收敛到一条光滑曲线。
+ * 相比 Catmull-Rom，它不会在凹凸反转处过冲，所以云朵的凹口不会被拉成尖角。
+ */
+private fun chaikinClosedPath(points: List<Pair<Float, Float>>, size: Size, iterations: Int = 3): Path {
+    var pts = points.map { Offset(it.first * size.width, it.second * size.height) }
+    repeat(iterations) {
+        val next = ArrayList<Offset>(pts.size * 2)
+        for (i in pts.indices) {
+            val a = pts[i]
+            val b = pts[(i + 1) % pts.size]
+            next.add(Offset(a.x * 0.75f + b.x * 0.25f, a.y * 0.75f + b.y * 0.25f))
+            next.add(Offset(a.x * 0.25f + b.x * 0.75f, a.y * 0.25f + b.y * 0.75f))
+        }
+        pts = next
+    }
+    val path = Path()
+    if (pts.isEmpty()) return path
+    path.moveTo(pts[0].x, pts[0].y)
+    for (i in 1 until pts.size) path.lineTo(pts[i].x, pts[i].y)
+    path.close()
+    return path
+}
+
+@Composable
+private fun StatusCloudBackdrop(running: Boolean, modifier: Modifier = Modifier) {
+    // 参考图取色：运行中 #E3EBFA，停止 #EFEDF0
+    val color by animateColorAsState(
+        targetValue = when {
+            ThemePrefs.isDark -> if (running) C_PRIMARY.copy(alpha = 0.20f) else C_SURFACE_2.copy(alpha = 0.62f)
+            running -> Color(0xFFE3EBFA)
+            else -> Color(0xFFEFEDF0)
+        },
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
+        label = "statusCloudColor",
+    )
+
+    Box(
+        modifier = modifier.drawBehind {
+            drawPath(chaikinClosedPath(statusCloudOutline, size), color)
+        },
+    )
+}
+
+/**
+ * 云朵轮廓 r(θ) = R·(1 + amplitude·cos(lobes·θ + phase))。
+ * 参数由参考截图做径向谐波分解得到：k=9 是唯一显著分量，相对振幅 0.0448、相位 ≈1.578，
+ * 其余谐波都在 0.4% 以下（噪声）。[cloud] = 0 是正圆（停止态），= 1 是运行态的云朵边。
+ */
+private fun DrawScope.drawCloudShape(
+    center: Offset,
+    radius: Float,
+    cloud: Float,
+    color: Color,
+    lobes: Int = 9,
+    amplitude: Float = 0.0448f,
+    phase: Float = 1.578f,
+) {
+    if (cloud < 0.01f) {
+        drawCircle(color, radius, center)
+        return
+    }
+    val amp = amplitude * cloud
+    val samples = 360
+    val path = Path()
+    for (i in 0..samples) {
+        val th = i * 2.0 * Math.PI / samples
+        val r = radius * (1f + amp * kotlin.math.cos(lobes * th + phase).toFloat())
+        val x = center.x + (kotlin.math.cos(th) * r).toFloat()
+        val y = center.y + (kotlin.math.sin(th) * r).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    drawPath(path, color)
+}
+
+@Composable
+private fun SoftStartButton(
+    running: Boolean,
+    startLabel: String,
+    stopLabel: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "frpActionPress",
+    )
+    // 停止态正圆；运行态长出云朵边
+    val cloud by animateFloatAsState(
+        targetValue = if (running) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "frpActionCloud",
+    )
+    // 实测按钮直径约为卡片宽的 0.239，取 84dp 框（云朵外凸后约 42dp 半径）
+    val buttonBlue = Color(0xFF007AFF)
+
+    Box(modifier = Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+        // 柔和外发光（参考图按钮下方有淡蓝色晕）
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .offset(y = 3.dp)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(buttonBlue.copy(alpha = 0.28f), Color.Transparent),
+                    ),
+                    shape = CircleShape,
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .drawBehind {
+                    drawCloudShape(
+                        center = Offset(size.width / 2f, size.height / 2f),
+                        radius = size.minDimension / 2f,
+                        cloud = cloud,
+                        color = buttonBlue,
+                    )
+                }
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .semantics {
+                    contentDescription = if (running) stopLabel else startLabel
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Crossfade(
+                targetState = running,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                label = "frpActionIcon",
+            ) { isRunning ->
+                Icon(
+                    imageVector = if (isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp),
+                    tint = Color.White,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun TrafficMiniCard(
     label: String,
@@ -1215,63 +1471,187 @@ private fun TrafficMiniCard(
 @Composable
 fun CloudflaredCard(t: T, ctx: Context) {
     val cfRunning by FrpService.cfRunning.collectAsState()
+    val cfInfo by FrpService.cfInfo.collectAsState()
     val prefs = ctx.getSharedPreferences("frp_config", Context.MODE_PRIVATE)
     var cfToken by remember { mutableStateOf(prefs.getString("cf_token", "") ?: "") }
+    // 令牌平时遮罩成一行，点一下才展开成输入框
+    var editingToken by remember { mutableStateOf(false) }
+    val canEditToken = !cfRunning
+    LaunchedEffect(cfRunning) { if (cfRunning) editingToken = false }
 
-    GroupCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .background(
-                            if (cfRunning) GRAD_RUN else Brush.linearGradient(listOf(C_ORANGE, Color(0xFFF97316))),
-                            RoundedCornerShape(13.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        painter = painterResource(if (cfRunning) R.drawable.ic_connected else R.drawable.ic_disconnected),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
+    // Cloudflare 品牌橙，与 FRP 卡的品牌蓝并列但区分开
+    val accent = Color(0xFFF97316)
+    val cardShape = RoundedCornerShape(28.dp)
+    val statusColor = if (cfRunning) C_GREEN else C_TEXT
+    val statusTextColor = when {
+        cfRunning && !ThemePrefs.isDark -> Color(0xFF087443)
+        cfRunning -> C_GREEN
+        else -> C_TEXT
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(if (ThemePrefs.isDark) C_SURFACE.copy(alpha = 0.94f) else C_SURFACE),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(statusColor, CircleShape),
                     )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(t.str("cloudflared"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = C_TEXT_MAIN)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        t.str("cloudflared"),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = C_TEXT_MAIN,
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         if (cfRunning) t.str("cf_connected") else t.str("cf_disconnected"),
-                        fontSize = 12.sp,
-                        color = if (cfRunning) C_GREEN else C_TEXT,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (cfRunning) C_GREEN.copy(alpha = 0.14f) else C_SURFACE_2)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = statusTextColor,
+                        maxLines = 1,
                     )
                 }
+
+                Spacer(Modifier.height(12.dp))
+
+                // 令牌：平时一行遮罩文本，点击展开输入框；两种状态高度都是 56dp，起停和编辑都不跳版
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
-                        .background(if (cfRunning) C_GREEN else C_TEXT, CircleShape),
-                )
+                        .fillMaxWidth()
+                        .height(60.dp),
+                ) {
+                    if (editingToken && canEditToken) {
+                        OutlinedTextField(
+                            value = cfToken,
+                            onValueChange = {
+                                cfToken = it
+                                prefs.edit().putString("cf_token", it).apply()
+                            },
+                            label = { Text(t.str("cf_token"), fontSize = 12.sp) },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                            modifier = Modifier.fillMaxSize(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = C_STROKE,
+                                focusedLabelColor = accent,
+                                cursorColor = accent,
+                            ),
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .clickable { editingToken = false }
+                                        .padding(3.dp),
+                                    tint = accent,
+                                )
+                            },
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(C_SURFACE_2.copy(alpha = if (ThemePrefs.isDark) 0.35f else 0.5f))
+                                .then(
+                                    if (canEditToken) Modifier.clickable { editingToken = true } else Modifier,
+                                )
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    t.str("cf_token"),
+                                    fontSize = 11.sp,
+                                    color = C_TEXT.copy(alpha = 0.7f),
+                                )
+                                Text(
+                                    text = if (cfToken.isBlank()) "—" else maskToken(cfToken),
+                                    fontSize = 14.sp,
+                                    color = if (cfToken.isBlank()) C_TEXT.copy(alpha = 0.5f) else C_TEXT_MAIN,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (canEditToken) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = accent,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 连接器与路由统计：来自 cloudflared 自己的日志（token 模式没有本地配置文件）
+                if (cfRunning) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text(t.str("cf_conn"), fontSize = 11.sp, color = C_TEXT)
+                            Text(
+                                if (cfInfo.connections > 0) cfInfo.connections.toString() else "—",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = C_TEXT_MAIN,
+                            )
+                        }
+                        Spacer(Modifier.width(26.dp))
+                        Column {
+                            Text(t.str("cf_route"), fontSize = 11.sp, color = C_TEXT)
+                            Text(
+                                if (cfInfo.routes > 0) cfInfo.routes.toString() else "—",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = C_TEXT_MAIN,
+                            )
+                        }
+                    }
+                    val detail = when {
+                        cfInfo.locations.isNotEmpty() -> cfInfo.locations.joinToString(" · ")
+                        cfInfo.hostnames.isNotEmpty() -> cfInfo.hostnames.take(2).joinToString(" · ")
+                        else -> t.str("cf_no_info")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = detail,
+                        fontSize = 11.sp,
+                        color = C_TEXT.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.width(10.dp))
 
-            if (!cfRunning) {
-                OutlinedTextField(
-                    value = cfToken,
-                    onValueChange = { cfToken = it; prefs.edit().putString("cf_token", it).apply() },
-                    label = { Text(t.str("cf_token")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = C_PRIMARY,
-                        unfocusedBorderColor = C_STROKE,
-                        focusedLabelColor = C_PRIMARY,
-                        cursorColor = C_PRIMARY,
-                    ),
-                )
-                Spacer(Modifier.height(12.dp))
-            }
-
-            Button(
+            CloudflareActionButton(
+                running = cfRunning,
+                accent = accent,
+                startLabel = t.str("start"),
+                stopLabel = t.str("stop"),
                 onClick = {
                     if (cfRunning) {
                         ctx.startService(Intent(ctx, FrpService::class.java).setAction(FrpService.ACTION_STOP_CF))
@@ -1288,22 +1668,72 @@ fun CloudflaredCard(t: T, ctx: Context) {
                         }
                     }
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (cfRunning) Color(0xFF3A2A12) else C_PRIMARY,
-                    contentColor = if (cfRunning) C_ORANGE else Color.White,
+            )
+        }
+    }
+}
+
+/** 令牌遮罩：保留首 10 位和末 6 位，中段省略，既认得出是哪条又不会把整串 JWT 摆在界面上 */
+private fun maskToken(token: String): String =
+    if (token.length <= 20) token else token.take(10) + "\u2026" + token.takeLast(6)
+
+/** Cloudflare 隧道启停圆钮：与 FRP 卡的云朵按钮同构，尺寸更小以体现次级层级 */@Composable
+private fun CloudflareActionButton(
+    running: Boolean,
+    accent: Color,
+    startLabel: String,
+    stopLabel: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "cfActionPress",
+    )
+
+    Box(modifier = Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(68.dp)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.26f), Color.Transparent),
+                    ),
+                    shape = CircleShape,
                 ),
-            ) {
-                Image(
-                    painter = painterResource(if (cfRunning) R.drawable.ic_stop else R.drawable.ic_start),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+        )
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .background(accent, CircleShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(if (cfRunning) t.str("stop") else t.str("start"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                .semantics {
+                    contentDescription = if (running) stopLabel else startLabel
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Crossfade(
+                targetState = running,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                label = "cfActionIcon",
+            ) { isRunning ->
+                Icon(
+                    imageVector = if (isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    tint = Color.White,
+                )
             }
         }
     }
@@ -1517,21 +1947,141 @@ fun ConfigTab(
         }
 
         // 右下角圆形悬浮添加按钮
-        FloatingActionButton(
+        // 右下角水珠/气泡质感的添加按钮
+        BubbleAddButton(
             onClick = { if (seg == 0) onAddP() else onAddV() },
+            label = if (seg == 0) t.str("add_proxy") else t.str("add_visitor"),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(start = 20.dp, end = 20.dp, bottom = 130.dp),
-            containerColor = C_PRIMARY,
-            contentColor = Color.White,
-            shape = CircleShape,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_add),
-                contentDescription = if (seg == 0) t.str("add_proxy") else t.str("add_visitor"),
-                modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+/**
+ * 水珠/气泡质感的添加按钮。
+ * 不填底色、不描硬边：轮廓全靠「投影 + 一圈在边缘处淡出的折射带 + 高光」立起来，
+ * 所以它像一滴停在卡片上的水，而不是一个色块按钮。
+ */
+@Composable
+private fun BubbleAddButton(
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "bubblePress",
+    )
+    val tint = C_PRIMARY
+
+    Box(
+        modifier = modifier
+            .size(68.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
             )
-        }
+            .semantics { contentDescription = label }
+            .drawBehind {
+                val radius = size.minDimension / 2f
+                val c = center
+                val hlCenter = Offset(c.x - radius * 0.30f, c.y - radius * 0.32f)
+
+                // 1. 投影：水珠落在卡片上的影子，偏下、很淡
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF23334D).copy(alpha = 0.24f),
+                            Color(0xFF23334D).copy(alpha = 0.09f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(c.x, c.y + radius * 0.24f),
+                        radius = radius * 1.04f,
+                    ),
+                    radius = radius * 1.04f,
+                    center = Offset(c.x, c.y + radius * 0.24f),
+                )
+
+                // 2. 折射带底层：偏冷的灰蓝，给水滴一点体积感（仍然在边界前淡回 0，没有硬边）
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.60f to Color(0xFFA9C2E4).copy(alpha = 0.08f),
+                            0.85f to Color(0xFF8FAAD0).copy(alpha = 0.38f),
+                            0.96f to Color(0xFF7E99C4).copy(alpha = 0.30f),
+                            1.00f to Color.Transparent,
+                        ),
+                        center = c,
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = c,
+                )
+                // 3. 折射带受光层：整体往左上偏移，于是左上亮、右下暗，
+                //    这层不对称才是"像一滴水"而不是"像一圈环"的关键
+                val rimCenter = Offset(c.x - radius * 0.10f, c.y - radius * 0.10f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.72f to Color.White.copy(alpha = 0.10f),
+                            0.90f to Color.White.copy(alpha = 0.62f),
+                            0.97f to Color.White.copy(alpha = 0.35f),
+                            1.00f to Color.Transparent,
+                        ),
+                        center = rimCenter,
+                        radius = radius * 1.02f,
+                    ),
+                    radius = radius * 1.02f,
+                    center = rimCenter,
+                )
+
+                // 3. 主高光：左上角一团弥散的反光
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0f)),
+                        center = hlCenter,
+                        radius = radius * 0.52f,
+                    ),
+                    radius = radius * 0.52f,
+                    center = hlCenter,
+                )
+                // 4. 次高光：水珠特征性的小亮点
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.90f),
+                    radius = radius * 0.055f,
+                    center = Offset(c.x + radius * 0.06f, c.y - radius * 0.58f),
+                )
+                // 5. 右下角折射余晖，避免整颗珠子显得只有左上受光
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFBBD2F2).copy(alpha = 0.35f), Color.Transparent),
+                        center = Offset(c.x + radius * 0.46f, c.y + radius * 0.48f),
+                        radius = radius * 0.42f,
+                    ),
+                    radius = radius * 0.42f,
+                    center = Offset(c.x + radius * 0.46f, c.y + radius * 0.48f),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = null,
+            modifier = Modifier.size(26.dp),
+            tint = tint,
+        )
     }
 }
 
